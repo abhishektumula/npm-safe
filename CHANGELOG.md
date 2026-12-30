@@ -12,8 +12,9 @@ versions follow semver (minor bumps may change CLI output while < 1.0).
 - Use Node 22 or newer. Node 20 users can stay on nps 2.3.0.
 - Update JSON consumers for schema 2, including the new `diff` command and release findings.
 - Use `nps install diff` to install the package named `diff`.
-- Bun, pnpm and Yarn receive exact reviewed versions and may save different ranges.
-  npm stops before writing if the selected version differs from the review.
+- npm installs now require npm on PATH and use its native authentication.
+  Configure private tokens in `.npmrc`. npm, Bun, pnpm and Yarn receive exact
+  reviewed versions and may save different ranges.
 
 ### Added
 - Check published sources on manifest warnings or `--deep`, with optional `requireDeepAnalysis` enforcement.
@@ -27,7 +28,8 @@ versions follow semver (minor bumps may change CLI output while < 1.0).
 
 ### Changed
 - Require Node 22 or newer for tar 8 and update the dependency tree. CI now runs the full audit without exceptions.
-- Check reviewed npm versions before writing and pass reviewed versions to Bun, pnpm and Yarn.
+- Remove the Arborist runtime dependency and repository-only overrides. npm dry runs show the command without resolving or writing the dependency tree.
+- Keep installer output on stderr for named `--json -y` installs and reject credentials in registry arguments.
 - `nps scan` no longer lists nps itself (`@hort/nps` or its GitHub Packages
   mirror) when it's installed as a project dependency.
 

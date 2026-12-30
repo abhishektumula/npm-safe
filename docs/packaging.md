@@ -56,7 +56,7 @@ flag; add `--provenance` only on supported CI.
 
 `bun.lock` is committed, so installs are reproducible for contributors;
 the published tarball needs no lockfile. `dist/` contains only our code
-(`--packages external`); Arborist, semver and tar install as runtime dependencies.
+(`--packages external`); semver and tar are the only runtime dependencies.
 
 ## Check the consumer dependency tree
 
@@ -76,10 +76,9 @@ npm pack --ignore-scripts --pack-destination "$scratch"
 )
 ```
 
-On 2026-12-30 the 3.0.0 candidate installed under npm 12.2.3 with 13 moderate
-findings and one high finding. Arborist's dependency tree resolved older glob,
-minimatch and tar releases. Recheck this tree before tagging. The repository's
-overrides do not resolve these findings for npm consumers.
+nps delegates installs to the selected manager on PATH. This avoids shipping
+a second copy of npm’s dependency resolver and its transitive dependencies.
+Users should keep their package managers current.
 
 ## Continuous integration
 

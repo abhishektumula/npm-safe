@@ -120,15 +120,14 @@ globally directly.
 | `-v, --version` | Print version                                               |
 | `-h, --help`  | Help                                                          |
 
-Unknown flags go to binary installers (`pnpm`/`bun`/`brew`); the
-npm/yarn engines map `--save-exact`/`-E` and `-D`/`-P`/`-O`, ignoring
-the rest. `-P` always means *peer* — pnpm gets `--save-peer`, since
-pnpm-native `-P` means `--save-prod`. `-D` can't combine with `-P`/`-O`.
+npm installs accept `--save-exact` / `-E` and `--ignore-scripts` in addition to
+the wrapper flags. Other npm install flags are ignored. Yarn, pnpm, Bun and
+Homebrew receive extra arguments directly. `-P` always means peer and cannot
+be combined with `-D`. Use `-P -O` for an optional peer on npm.
 
-`-w`/`--workspace <name>` targets one workspace package everywhere:
-npm filters via Arborist, yarn writes the named manifest, `pnpm`/`bun`
-get `--filter <name>`. `--filter` itself is binary-only — rejected on
-the npm/yarn engines, use `-w`.
+`-w` / `--workspace <name>` selects an npm workspace, runs Yarn's workspace
+command or sets `--filter` for pnpm and Bun. Use `-w` instead of `--filter`
+with npm or Yarn.
 
 ## Commands
 
@@ -234,12 +233,12 @@ Passthrough commands return the package manager's own exit code.
 
 ## Package managers
 
-For named registry installs, nps checks npm’s resolved direct dependency against
-the reviewed version before writing. Retry with `--no-cache` if resolution changed.
-Bun, pnpm and Yarn receive exact version arguments, which can change how they
-save an explicit range or tag. Their own overrides still apply. This check does
-not cover artifact identity, transitive dependencies, Homebrew or non-registry specs.
-
+Install the selected manager on your PATH. nps passes the reviewed exact
+version to npm, Bun, pnpm and Yarn using a fixed executable name and separate
+arguments without a shell. This can change how a range or tag is saved. The
+manager's own overrides and workspace resolution still apply. This does not
+verify the installed artifact or pin the whole transitive tree. Dry runs
+show the command without starting an installer.
 
 Auto-detected from your directory — lockfiles first
 (`pnpm-lock.yaml` → `yarn.lock` → `package-lock.json` → `bun.lock`),
@@ -247,8 +246,7 @@ then the `packageManager` field, defaulting to `npm`. Override with `--pm`.
 
 | Manager    | How nps installs                              |
 | ---------- | ---------------------------------------------- |
-| npm        | In-process via `@npmcli/arborist` (official engine) |
-| yarn/pnpm/bun/brew | Their own binaries (argv-only spawn) |
+| npm/yarn/pnpm/bun/brew | Their own binaries (argv-only spawn) |
 
 `run`, `test`, `exec`, `remove`, … always pass straight through.
 
@@ -279,11 +277,12 @@ Unknown parts drop out; under two known parts it stays `n/a`. A critical
 advisory caps it at 25, high at 45, deprecation at 40 — popularity never
 outweighs a known-bad version.
 
-Private registries: `--registry`, `.npmrc` (`registry`,
-`@scope:registry`, `//host/:_authToken` with `${VAR}`), or `NPM_TOKEN` —
-for intel and install alike.
+Use `--registry` or `.npmrc` for private registries. The selected manager
+handles install authentication. For npm, configure a host-scoped entry such
+as `//registry.example.com/:_authToken=${NPM_TOKEN}` in your user `.npmrc`.
+Keep credentials out of command arguments.
 
-`NPM_TOKEN` is only sent to registries you chose: the npmjs default,
+For intel, `NPM_TOKEN` is only sent to registries you chose: the npmjs default,
 `--registry`, `NPM_CONFIG_REGISTRY`, or hosts in `~/.npmrc`. A registry
 that only a project's `.npmrc` names must opt in explicitly with
 `//host/:_authToken=${NPM_TOKEN}`, so a cloned repo can't redirect your

@@ -1,21 +1,10 @@
-// Install engines — the official per-manager libraries, in-process.
-//
-//   npm  -> @npmcli/arborist (the npm CLI's own tree engine:
-//           buildIdealTree({ add }) + reify())
-//   yarn / pnpm / bun / brew -> spawned binary. @yarnpkg/core cannot be
-//           installed from npm (it pins `got` with a yarn-only `patch:`
-//           spec) and none of these managers ships a stable programmatic
-//           install API, so the subprocess boundary lives here — behind
-//           the same interface, ready to migrate when an API appears.
-//
-// Nothing outside this file spawns a package manager.
-
+// All package managers share one argv-only spawn boundary.
 import semver from "semver";
 import { splitSpec, isValidPkgName } from "./spec.ts";
 import { spawn } from "node:child_process";
 import { readFileSync, readdirSync, type Dirent } from "node:fs";
 import { join } from "node:path";
-import { arboristRegistryOpts, loadNpmrc } from "./npmrc.ts";
+
 import { ALL_PMS } from "./pm.ts";
 import type { InstallRequest, InstallResult } from "./types.ts";
 
@@ -31,35 +20,6 @@ function errMsg(err: unknown): string {
 }
 
 /**
- * Split extras into the exact-pin flag (mapped to engine options) and the
- * rest (forwarded to binary installers, reported as ignored by engines).
- */
-export function splitExactFlag(extraArgs: string[]): { exact: boolean; ignored: string[] } {
-  return {
-    exact: extraArgs.includes("--save-exact") || extraArgs.includes("-E"),
-    ignored: extraArgs.filter((a) => a !== "--save-exact" && a !== "-E"),
-  };
-}
-
-export type NpmSaveType = "prod" | "dev" | "optional" | "peer" | "peerOptional";
-
-/**
- * Map the wrapper save flags to Arborist's saveType vocabulary (see the
- * @npmcli/arborist README: prod | optional | dev | peer | peerOptional).
- * --dev with --peer/--optional is rejected at the CLI; this guards direct
- * API use the same way.
- */
-export function npmSaveTypeFor(o: { dev: boolean; peer: boolean; optional: boolean }): NpmSaveType {
-  if (o.dev && (o.peer || o.optional)) {
-    throw new InstallError("cannot combine --dev with --peer or --optional");
-  }
-  if (o.peer && o.optional) return "peerOptional";
-  if (o.peer) return "peer";
-  if (o.optional) return "optional";
-  return o.dev ? "dev" : "prod";
-}
-
-/**
  * PM-native save flags appended for binary installers (which never see the
  * wrapper's canonical -D/-P/-O tokens — pnpm's -P means --save-prod, so the
  * long forms are re-emitted to avoid cross-PM misreads).
@@ -69,9 +29,9 @@ export function binarySaveFlags(
   o: { dev: boolean; peer: boolean; optional: boolean },
 ): string[] {
   const flags: string[] = [];
-  if (pm === "pnpm") {
+  if (pm === "pnpm" || pm === "npm") {
     if (o.peer) flags.push("--save-peer");
-    if (o.optional) flags.push("--save-optional");
+    if (o.optional && !(pm === "npm" && o.peer)) flags.push("--save-optional");
   } else if (pm === "bun" || pm === "yarn") {
     if (o.peer) flags.push("--peer");
     if (o.optional) flags.push("--optional");
@@ -92,7 +52,7 @@ function readJsonFile(path: string): Record<string, any> | null {
  * and return the matched workspace *package name* (npm matches by name or
  * by directory, so both spellings work). Only single-level `*` globs are
  * expanded; exotic patterns can't be validated locally, so the name is
- * handed to Arborist untouched (it warns on unknown filters instead of
+ * handed to npm untouched (it warns on unknown filters instead of
  * silently installing nowhere).
  */
 export function resolveNpmWorkspace(cwd: string, name: string): string {
@@ -148,7 +108,7 @@ export function resolveNpmWorkspace(cwd: string, name: string): string {
 export function engineFor(pm: string): string {
   switch (pm) {
     case "npm":
-      return "@npmcli/arborist";
+      return "npm binary";
     case "yarn":
       return "yarn binary (no programmatic API)";
     case "pnpm":
@@ -163,10 +123,10 @@ export function engineFor(pm: string): string {
 }
 
 export async function performInstall(pm: string, req: InstallRequest): Promise<InstallResult> {
-  // If no packages specified, do a project install (install from package.json)
-  if (req.packages.length === 0) {
-    return performProjectInstall(pm, req);
-  }
+  if (!(ALL_PMS as readonly string[]).includes(pm))
+    throw new InstallError(`unsupported package manager: ${pm}`);
+  if (req.dev && (req.peer || req.optional))
+    throw new InstallError("cannot combine --dev with --peer or --optional");
   if (pm !== "brew" && req.reviewed?.size) {
     const packages = req.packages.map((query) => {
       const version = req.reviewed?.get(query);
@@ -181,90 +141,60 @@ export async function performInstall(pm: string, req: InstallRequest): Promise<I
       ) {
         throw new InstallError("Cannot verify the inspected package version");
       }
-      return pm === "npm" ? query : `${name}@${version}`;
+      return `${name}@${version}`;
     });
     req = { ...req, packages };
   }
-  switch (pm) {
-    case "npm":
-      return installWithNpm(req);
-    case "yarn":
-    case "pnpm":
-    case "bun":
-    case "brew":
-      return installWithBinary(pm, req);
-    default:
-      throw new InstallError(`unsupported package manager: ${pm}`);
-  }
+  if (pm === "npm") return installWithNpm(req);
+  return req.packages.length ? installWithBinary(pm, req) : projectInstallWithBinary(pm, req);
 }
 
-// --- project install: install from package.json (no new packages) -------------
-
-async function performProjectInstall(pm: string, req: InstallRequest): Promise<InstallResult> {
-  switch (pm) {
-    case "npm":
-      return projectInstallWithNpm(req);
-    case "yarn":
-    case "pnpm":
-    case "bun":
-    case "brew":
-      return projectInstallWithBinary(pm, req);
-    default:
-      throw new InstallError(`unsupported package manager: ${pm}`);
-  }
+// Preserve npm's local-only flag policy. Put specs after -- so a spec cannot
+// turn into an option. Credentials stay in npm's own config, never argv.
+export function npmInstallFlag(arg: string): boolean {
+  return arg === "--save-exact" || arg === "-E" || arg === "--ignore-scripts";
 }
 
-// --- npm: project install via arborist reify ---------------------------------
-
-async function projectInstallWithNpm(req: InstallRequest): Promise<InstallResult> {
-  let Arborist: new (
-    opts?: Record<string, unknown>,
-  ) => {
-    idealTree?: { inventory: Map<string, unknown> };
-    buildIdealTree(opts?: Record<string, unknown>): Promise<unknown>;
-    reify(opts?: Record<string, unknown>): Promise<unknown>;
-  };
-  try {
-    ({ default: Arborist } = await import("@npmcli/arborist"));
-  } catch {
-    throw new InstallError("npm engine unavailable: @npmcli/arborist is not installed");
+async function installWithNpm(req: InstallRequest): Promise<InstallResult> {
+  const workspace = req.workspace
+    ? [`--workspace=${resolveNpmWorkspace(req.cwd, req.workspace)}`]
+    : [];
+  const registry = req.registry ? [`--registry=${req.registry}`] : [];
+  const args = ["install", ...workspace, ...registry];
+  if (req.packages.length) {
+    if (req.dev) args.push("--save-dev");
+    args.push(...binarySaveFlags("npm", req));
   }
-
-  const { exact, ignored } = splitExactFlag(req.extraArgs);
-  const saveType = req.dev ? "dev" : "prod";
-  const ws = req.workspace ? resolveNpmWorkspace(req.cwd, req.workspace) : null;
-  const wsSuffix = ws ? ` (workspace: ${ws})` : "";
-
-  const arb = new Arborist({
-    path: req.cwd,
-    save: true,
-    saveType,
-    savePrefix: exact ? "" : "^",
-    workspaces: ws ? [ws] : [],
-    ...arboristRegistryOpts(loadNpmrc(req.cwd), req.registry),
-  });
-  try {
-    await arb.buildIdealTree({});
-  } catch (err) {
-    throw new InstallError(`npm resolve failed: ${errMsg(err)}`);
+  args.push(...req.extraArgs.filter(npmInstallFlag));
+  if (req.packages.length) args.push("--", ...req.packages);
+  const steps = [args];
+  // npm rejects --save-peer together with --save-optional. Mark the
+  // installed peers optional in the selected manifest, then sync its lock.
+  if (req.peer && req.optional && req.packages.length) {
+    const edits = req.packages.map((spec) => {
+      const { name } = splitSpec(spec);
+      if (!isValidPkgName(name) || ["__proto__", "constructor", "prototype"].includes(name))
+        throw new InstallError("npm optional peers need a named package spec");
+      return `peerDependenciesMeta[${name}].optional=true`;
+    });
+    steps.push(["pkg", "set", "--json", ...workspace, ...edits]);
+    steps.push(["install", "--package-lock-only", "--ignore-scripts", ...workspace, ...registry]);
   }
-
-  const resolved = arb.idealTree?.inventory.size;
+  const target = req.packages.length ? req.packages.join(", ") : "project dependencies";
   if (req.dryRun) {
-    return {
-      ok: true,
-      message: `dry-run: resolved project dependencies${typeof resolved === "number" ? ` (${resolved} nodes in ideal tree)` : ""}${wsSuffix} — nothing written`,
-    };
+    const plan = steps.map((step) => `npm ${step.join(" ")}`).join("; ");
+    return { ok: true, message: `dry-run: would install ${target} (${plan}) — nothing executed` };
   }
-  try {
-    await arb.reify({ save: true });
-  } catch (err) {
-    throw new InstallError(`npm install failed: ${errMsg(err)}`);
+  for (const [index, step] of steps.entries()) {
+    const code = await spawnPm("npm", step, req.cwd, {}, req.json);
+    if (code !== 0)
+      throw new InstallError(
+        index === 0
+          ? `npm exited with code ${code}`
+          : `npm installed peers but failed to update ${index === 1 ? "optional metadata" : "the lockfile"} (exit ${code})`,
+      );
   }
-  return {
-    ok: true,
-    message: `installed project dependencies via @npmcli/arborist${wsSuffix}${ignored.length ? ` (ignored non-API flags: ${ignored.join(" ")})` : ""}`,
-  };
+  return { ok: true, message: `installed ${target} via npm` };
 }
 
 // --- binary: project install -------------------------------------------------
@@ -301,98 +231,10 @@ async function projectInstallWithBinary(pm: string, req: InstallRequest): Promis
       message: `dry-run: would run \`${pm} ${args.join(" ")}\` — nothing executed`,
     };
   }
-  const code = await spawnPm(pm, args, req.cwd, binaryRegistryEnv(pm, req.registry));
+  const code = await spawnPm(pm, args, req.cwd, binaryRegistryEnv(pm, req.registry), req.json);
   if (code !== 0) throw new InstallError(`${pm} exited with code ${code}`);
   return { ok: true, message: `installed project dependencies via ${pm}${wsSuffix}` };
 }
-
-// --- npm: @npmcli/arborist -----------------------------------------------
-
-interface TreeNode {
-  edgesOut: Map<string, { to?: { version?: string; target?: TreeNode; isLink?: boolean } | null }>;
-}
-
-// Preserve npm's range-saving semantics while checking the actual direct edge,
-// including hoisted dependencies of a workspace, before reify writes anything.
-export function verifyReviewed(
-  root: TreeNode | undefined,
-  workspace: string | null,
-  reviewed: Map<string, string>,
-): void {
-  const owner = workspace ? root?.edgesOut.get(workspace)?.to?.target : root;
-  for (const [query, version] of reviewed) {
-    const { name } = splitSpec(query);
-    const node = owner?.edgesOut.get(name)?.to;
-    if (node?.isLink || node?.version !== version) {
-      throw new InstallError(
-        `npm did not resolve the reviewed ${name}@${version}. Retry with --no-cache.`,
-      );
-    }
-  }
-}
-
-async function installWithNpm(req: InstallRequest): Promise<InstallResult> {
-  let Arborist: new (
-    opts?: Record<string, unknown>,
-  ) => {
-    idealTree?: TreeNode & { inventory: Map<string, unknown> };
-    buildIdealTree(opts?: Record<string, unknown>): Promise<unknown>;
-    reify(opts?: Record<string, unknown>): Promise<unknown>;
-  };
-  try {
-    ({ default: Arborist } = await import("@npmcli/arborist"));
-  } catch {
-    throw new InstallError("npm engine unavailable: @npmcli/arborist is not installed");
-  }
-  if (req.packages.length === 0) throw new InstallError("nothing to install");
-
-  const { exact, ignored } = splitExactFlag(req.extraArgs);
-  const saveType = npmSaveTypeFor(req);
-  // Same flag, same target on every manager: --workspace selects the
-  // workspace node Arborist applies the add to (like `npm --workspace`).
-  const ws = req.workspace ? resolveNpmWorkspace(req.cwd, req.workspace) : null;
-  const wsSuffix = ws ? ` (workspace: ${ws})` : "";
-
-  // savePrefix "" pins the exact version (npm's --save-exact); "^" is npm's default.
-  // Registry + auth ride as flat options (the shape npm layers over .npmrc —
-  // Arborist itself never reads .npmrc; pacote consumes these downstream).
-  const arb = new Arborist({
-    path: req.cwd,
-    save: true,
-    saveType,
-    savePrefix: exact ? "" : "^",
-    workspaces: ws ? [ws] : [],
-    ...arboristRegistryOpts(loadNpmrc(req.cwd), req.registry),
-  });
-  try {
-    await arb.buildIdealTree({ add: req.packages, saveType });
-  } catch (err) {
-    throw new InstallError(`npm resolve failed: ${errMsg(err)}`);
-  }
-
-  if (req.reviewed) verifyReviewed(arb.idealTree, ws, req.reviewed);
-  const resolved = arb.idealTree?.inventory.size;
-  if (req.dryRun) {
-    return {
-      ok: true,
-      message: `dry-run: resolved ${req.packages.join(", ")}${typeof resolved === "number" ? ` (${resolved} nodes in ideal tree)` : ""}${wsSuffix} — nothing written`,
-    };
-  }
-  try {
-    await arb.reify({ save: true });
-  } catch (err) {
-    throw new InstallError(`npm install failed: ${errMsg(err)}`);
-  }
-  return {
-    ok: true,
-    message: `installed ${req.packages.join(", ")} via @npmcli/arborist${wsSuffix}${ignored.length ? ` (ignored non-API flags: ${ignored.join(" ")})` : ""}`,
-  };
-}
-
-// --- binary boundary: pnpm / bun / brew ------------------------------------
-// No official programmatic install API exists for these managers, so nps
-// shells out. Single place, same result type, no shell-string building
-// (argv array only — no quoting bugs, no injection).
 
 const BINARY_INSTALL_ARGS: Record<string, { normal: string[]; dev: string[] }> = {
   bun: { normal: ["add"], dev: ["add", "--dev"] },
@@ -429,9 +271,7 @@ function yarnExtraArgs(pm: string, extraArgs: string[]): string[] {
 async function installWithBinary(pm: string, req: InstallRequest): Promise<InstallResult> {
   const entry = BINARY_INSTALL_ARGS[pm];
   if (!entry) throw new InstallError(`unsupported package manager: ${pm}`);
-  if (req.dev && (req.peer || req.optional)) {
-    throw new InstallError("cannot combine --dev with --peer or --optional");
-  }
+
   const wsSuffix = req.workspace ? ` (workspace: ${req.workspace})` : "";
   // --registry is native to the pnpm/bun CLIs; yarn gets it via env.
   const registryArgs =
@@ -453,7 +293,7 @@ async function installWithBinary(pm: string, req: InstallRequest): Promise<Insta
       message: `dry-run: would run \`${pm} ${args.join(" ")}\` — nothing executed`,
     };
   }
-  const code = await spawnPm(pm, args, req.cwd, binaryRegistryEnv(pm, req.registry));
+  const code = await spawnPm(pm, args, req.cwd, binaryRegistryEnv(pm, req.registry), req.json);
   if (code !== 0) throw new InstallError(`${pm} exited with code ${code}`);
   return { ok: true, message: `installed ${req.packages.join(", ")} via ${pm}${wsSuffix}` };
 }
@@ -483,6 +323,7 @@ function spawnPm(
   args: string[],
   cwd: string,
   env: NodeJS.ProcessEnv = {},
+  json = false,
 ): Promise<number> {
   // Async spawn (not spawnSync): the event loop must keep turning so the
   // dots spinner in cli.ts animates while the child runs. stdio stays
@@ -490,7 +331,12 @@ function spawnPm(
   return new Promise((resolve, reject) => {
     let child: ReturnType<typeof spawn>;
     try {
-      child = spawn(pm, args, { stdio: "inherit", cwd, env: { ...process.env, ...env } });
+      child = spawn(pm, args, {
+        stdio: json ? ["inherit", 2, "inherit"] : "inherit",
+        shell: false,
+        cwd,
+        env: { ...process.env, ...env },
+      });
     } catch (err) {
       reject(new InstallError(`failed to start \`${pm}\` (cwd: ${cwd}): ${errMsg(err)}`));
       return;

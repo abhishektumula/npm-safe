@@ -16,12 +16,9 @@ bun run check && bun test --coverage   # green + ≥90% or add tests
      `ALL_PMS`. Detection is read-only and local (lockfiles,
      `packageManager` field); never read global config.
 2. **Install with it** — `src/install.ts`
-   - If it ships a programmatic install API (like npm's Arborist or
-     yarn's core): add an `installWithX()` adapter and a `case` in
-     `performInstall()`. Lazy-`import()` the library; throw `InstallError`
-     with a clear message when it is missing or the spec is invalid.
-   - If it doesn't (like pnpm/bun): add its `add`/`--dev` argv to
-     `BINARY_INSTALL_ARGS`. Argv arrays only — never shell strings.
+   - Add its fixed install command and argument mapping in `src/install.ts`.
+     Reuse the allowlisted spawn path. Keep arguments separate and use
+     dry runs to verify flags without starting the installer.
    - Add its engine label to `engineFor()`.
 3. **Surface it** — help text in `src/cli.ts` (`--pm` line), `README.md`
    manager table, `docs/packaging.md` if it affects `bin`.

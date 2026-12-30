@@ -206,35 +206,3 @@ export function authHeaders(
   }
   return {};
 }
-
-/**
- * Flat `//host/:_authToken` / `@scope:registry` option keys for Arborist —
- * the same shape npm itself layers over .npmrc (Arborist never reads .npmrc;
- * pacote's npm-registry-fetch consumes these keys downstream).
- */
-export function arboristRegistryOpts(
-  cfg: NpmrcConfig,
-  override?: string | null,
-): Record<string, string> {
-  const opts: Record<string, string> = {};
-  const registries = new Set<string>([
-    cfg.registry,
-    ...Object.values(cfg.scoped),
-    ...(override ? [override.replace(/\/+$/, "")] : []),
-  ]);
-  opts["registry"] = override ? override.replace(/\/+$/, "") : cfg.registry;
-  for (const [scope, url] of Object.entries(cfg.scoped)) {
-    opts[`@${scope}:registry`] = url;
-  }
-  for (const url of registries) {
-    const headers = authHeaders(url, cfg, override);
-    const header = headers["Authorization"];
-    if (!header) continue;
-    if (header.startsWith("Bearer ")) {
-      opts[`${nerf(url)}:_authToken`] = header.slice("Bearer ".length);
-    } else if (header.startsWith("Basic ")) {
-      opts[`${nerf(url)}:_auth`] = header.slice("Basic ".length);
-    }
-  }
-  return opts;
-}

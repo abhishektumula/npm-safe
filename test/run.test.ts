@@ -200,7 +200,7 @@ describe("run", () => {
     expect(output()).toContain("nothing to install");
     expect(process.exitCode).toBe(4);
   });
-  test("-g flag with npm errors (in-process engine)", async () => {
+  test("-g flag with npm errors", async () => {
     await run(["add", "pkgr1", "-g", "--dry-run", "--pm", "npm"]);
     expect(output()).toContain("not supported with npm");
     expect(process.exitCode).toBe(1);
@@ -297,6 +297,18 @@ describe("run", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+  test("rejects secrets in a registry argument before logging or fetching", async () => {
+    let called = false;
+    globalThis.fetch = (async () => {
+      called = true;
+      throw new Error("unexpected");
+    }) as unknown as typeof fetch;
+    await run(["add", "pkgr1", "--dry-run", "--registry", "https://name:secret@example.com"]);
+    expect(process.exitCode).toBe(1);
+    expect(called).toBe(false);
+    expect(output()).not.toContain("secret");
+  });
+
   test("--registry reaches the binary plan and status line", async () => {
     stubRegistry(["pkgr1"]);
     await run(["add", "pkgr1", "--registry", "https://r.example.com", "--dry-run", "--pm", "bun"]);
@@ -506,8 +518,6 @@ describe("run: policy, json, flags", () => {
     setVerbose(false);
   });
   test("--verbose lists flags the engine ignores", async () => {
-    // The note is logged before intel; a failed lookup stops the run before
-    // the npm engine's dry-run, which would resolve against the real registry.
     stubRegistry([]);
     await run(["check", "pkgr1", "--verbose", "--prefer-offline", "--pm", "npm"]);
     expect(stripAnsi(errors.join("\n"))).toContain("ignored by the npm engine: --prefer-offline");

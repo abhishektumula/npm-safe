@@ -19,10 +19,6 @@ export function isSupportedPm(value: string): value is Pm {
   return (ALL_PMS as readonly string[]).includes(value);
 }
 
-// NOTE: installs no longer shell out with per-PM argv (see install.ts —
-// npm/yarn run in-process via their official engines). This module only
-// detects which manager owns the current directory.
-
 // Local-only, read-only detection — never touches globals.
 // Mirrors: [ -f pnpm-lock.yaml ] / yarn.lock / package-lock.json / bun.lock
 // First match wins, in that order. Falls back to the packageManager field,

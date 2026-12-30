@@ -12,7 +12,13 @@ import { buildJsonReport, SCHEMA_VERSION } from "./report.ts";
 import { inspectPackages } from "./inspect.ts";
 import { confirm } from "./prompt.ts";
 import { detectPm, PmError } from "./pm.ts";
-import { engineFor, performInstall, performPassthrough, InstallError } from "./install.ts";
+import {
+  engineFor,
+  npmInstallFlag,
+  performInstall,
+  performPassthrough,
+  InstallError,
+} from "./install.ts";
 import { render } from "./render.ts";
 import { sanitizeTerminal } from "./sanitize.ts";
 import { startSpinner } from "./spinner.ts";
@@ -338,15 +344,10 @@ export function helpText(): string {
     Non-registry specs (user/repo, file:, link:, tarball URLs) skip intel
     with a warning and install straight through.
     Manager is auto-detected from local lockfiles (+ packageManager field),
-    defaulting to npm. npm installs in-process via its official engine
-    (@npmcli/arborist); yarn/pnpm/bun/brew run their own binaries.
-    -g/--global is rejected for npm/yarn (local-project only) — use pnpm,
-    bun or brew, or run the global install directly. Unknown flags are forwarded to
-    binary installers; the engines map --save-exact/-E plus the -D/-P/-O
-    save flags (--peer/-P means peer here: pnpm-native -P is re-emitted
-    as --save-peer) and report the rest as ignored. -w/--workspace targets
-    one workspace package on every manager (same command, same target);
-    --filter stays binary-only and is rejected on the npm/yarn engines.
+    defaulting to npm. Each manager runs its own binary.
+    npm and yarn installs are local only. Use -w for a workspace.
+    npm accepts -E/--save-exact and --ignore-scripts. Other unknown npm
+    install flags are ignored. Passthrough commands forward their arguments.
     Scores under 40/100 (or unavailable health) print a warning first —
     advisory unless a policy is set. nps.config.json:
       { "packageManagers": { "<name>": { "enabled": false } },
@@ -446,6 +447,24 @@ export async function run(argv: string[]): Promise<void> {
     return;
   }
 
+  if (opts.registry) {
+    const url = URL.canParse(opts.registry) ? new URL(opts.registry) : null;
+    if (
+      !url ||
+      !["https:", "http:"].includes(url.protocol) ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash
+    ) {
+      console.error(
+        "Use an HTTP(S) registry URL without credentials or query parameters. Configure authentication in .npmrc.",
+      );
+      process.exitCode = EXIT.ERROR;
+      return;
+    }
+  }
+
   let from: string | undefined;
   if (subcommand === "diff") {
     const [a, b] = opts.packages;
@@ -497,14 +516,9 @@ export async function run(argv: string[]): Promise<void> {
     return;
   }
 
-  // -g/--global installs can't run through the in-process engines
-  // (Arborist is local-project only — a silent local install would be
-  // worse than an error), and yarn's global add isn't `add -g`. The other
-  // binary managers forward it.
-  // Passthrough above is unaffected: it already spawns the real binary.
   const hasGlobalFlag = opts.extraArgs.some((a) => a === "-g" || a === "--global");
-  const usesInProcessEngine = pm === "npm";
-  if (hasGlobalFlag && (usesInProcessEngine || pm === "yarn")) {
+
+  if (hasGlobalFlag && (pm === "npm" || pm === "yarn")) {
     console.error(paint(c.red, `  ✖ -g/--global not supported with ${pm}.`));
     console.error(
       paint(
@@ -517,7 +531,7 @@ export async function run(argv: string[]): Promise<void> {
   }
 
   // --dev can't share a dependency field with --peer/--optional anywhere
-  // (yarn rejects it outright; Arborist takes a single saveType), so fail
+  // so fail
   // here uniformly instead of per-engine divergence.
   if (opts.dev && (opts.peer || opts.optional)) {
     console.error(paint(c.red, "  ✖ cannot combine -D/--dev with -P/--peer or -O/--optional."));
@@ -530,7 +544,7 @@ export async function run(argv: string[]): Promise<void> {
   // no such flag, so reject it with the wrapper equivalent instead of
   // silently installing into the wrong manifest.
   const filterFlag = opts.extraArgs.find((a) => a === "--filter" || a === "-F");
-  if (filterFlag && (usesInProcessEngine || pm === "yarn")) {
+  if (filterFlag && (pm === "npm" || pm === "yarn")) {
     console.error(
       paint(c.red, `  ✖ ${filterFlag} is not supported with ${pm} — use -w/--workspace <name>.`),
     );
@@ -548,9 +562,9 @@ export async function run(argv: string[]): Promise<void> {
     return;
   }
 
-  // Flags the in-process engines cannot honor: say so before any work, not after.
-  if (usesInProcessEngine) {
-    const ignored = opts.extraArgs.filter((a) => a !== "--save-exact" && a !== "-E");
+  // Keep unknown flags out of npm installs.
+  if (pm === "npm") {
+    const ignored = opts.extraArgs.filter((a) => !npmInstallFlag(a));
     if (ignored.length > 0) vlog(`ignored by the ${pm} engine: ${ignored.join(" ")}`);
   }
 
@@ -586,9 +600,9 @@ export async function run(argv: string[]): Promise<void> {
       console.log(paint(c.dim, abortMessage()));
       return;
     }
-    // Dots spinner while the engine works — Arborist is silent, so the old
-    // static `▶` line felt frozen on slow installs.
-    const spinner = startSpinner(`installing project dependencies via ${engineFor(pm)}`);
+    const spinner = startSpinner(`installing project dependencies via ${engineFor(pm)}`, {
+      stream: opts.json ? process.stderr : process.stdout,
+    });
     try {
       const res = await performInstall(pm, req);
       spinner.succeed(res.message);
@@ -702,6 +716,7 @@ export async function run(argv: string[]): Promise<void> {
   const req = {
     cwd: process.cwd(),
     packages: installable,
+    json: opts.json,
     reviewed: new Map(reports.flatMap((r) => (r.meta ? [[r.query, r.meta.version] as const] : []))),
     dev: opts.dev,
     peer: opts.peer,
@@ -729,7 +744,9 @@ export async function run(argv: string[]): Promise<void> {
   }
   // Dots spinner while the engine works — same frozen-static-line problem as
   // the intel wait above. Succeed/fail lines carry the engine's message.
-  const spinner = startSpinner(`installing ${installable.join(", ")} via ${engineFor(pm)}`);
+  const spinner = startSpinner(`installing ${installable.join(", ")} via ${engineFor(pm)}`, {
+    stream: opts.json ? process.stderr : process.stdout,
+  });
   try {
     const res = await performInstall(pm, req);
     spinner.succeed(res.message);

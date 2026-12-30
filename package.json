@@ -57,13 +57,7 @@
     "typescript": "^7.0.2"
   },
   "dependencies": {
-    "@npmcli/arborist": "^9.9.4",
     "semver": "^7.8.6",
     "tar": "8.2.3"
-  },
-  "overrides": {
-    "tar": "8.2.3",
-    "glob": "15.0.20",
-    "minimatch": "11.0.31"
   }
 }

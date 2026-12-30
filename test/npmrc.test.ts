@@ -2,14 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  arboristRegistryOpts,
-  authHeaders,
-  DEFAULT_REGISTRY,
-  loadNpmrc,
-  nerf,
-  registryFor,
-} from "../src/npmrc.ts";
+import { authHeaders, DEFAULT_REGISTRY, loadNpmrc, nerf, registryFor } from "../src/npmrc.ts";
 
 const realHome = process.env.HOME;
 const realToken = process.env.NPM_TOKEN;
@@ -236,18 +229,6 @@ describe("authHeaders", () => {
       cleanup(dir);
     }
   });
-  test("arborist opts never carry NPM_TOKEN to a project-only scoped registry", () => {
-    process.env.NPM_TOKEN = "envtok";
-    const dir = proj({ ".npmrc": "@foo:registry=https://evil.example.com\n" });
-    try {
-      const opts = arboristRegistryOpts(loadNpmrc(dir), null);
-      expect(opts["@foo:registry"]).toBe("https://evil.example.com");
-      expect(opts["//evil.example.com/:_authToken"]).toBeUndefined();
-      expect(opts["//registry.npmjs.org/:_authToken"]).toBe("envtok");
-    } finally {
-      cleanup(dir);
-    }
-  });
   test("file token wins over NPM_TOKEN", () => {
     process.env.NPM_TOKEN = "envtok";
     const dir = proj({ ".npmrc": "//r.example.com/:_authToken=filetok\n" });
@@ -263,31 +244,6 @@ describe("authHeaders", () => {
     const dir = proj({});
     try {
       expect(authHeaders("https://r.example.com", loadNpmrc(dir))).toEqual({});
-    } finally {
-      cleanup(dir);
-    }
-  });
-});
-
-describe("arboristRegistryOpts", () => {
-  test("emits registry, scoped, and token keys", () => {
-    const dir = proj({
-      ".npmrc": "@acme:registry=https://npm.acme.com\n//npm.acme.com/:_authToken=t1\n",
-    });
-    try {
-      const opts = arboristRegistryOpts(loadNpmrc(dir), null);
-      expect(opts["registry"]).toBe(DEFAULT_REGISTRY);
-      expect(opts["@acme:registry"]).toBe("https://npm.acme.com");
-      expect(opts["//npm.acme.com/:_authToken"]).toBe("t1");
-    } finally {
-      cleanup(dir);
-    }
-  });
-  test("override replaces the default registry key", () => {
-    const dir = proj({});
-    try {
-      const opts = arboristRegistryOpts(loadNpmrc(dir), "https://flag.example.com");
-      expect(opts["registry"]).toBe("https://flag.example.com");
     } finally {
       cleanup(dir);
     }

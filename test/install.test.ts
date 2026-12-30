@@ -3,15 +3,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  verifyReviewed,
   binarySaveFlags,
   engineFor,
   InstallError,
-  npmSaveTypeFor,
   performInstall,
   performPassthrough,
   resolveNpmWorkspace,
-  splitExactFlag,
 } from "../src/install.ts";
 import type { InstallRequest } from "../src/types.ts";
 
@@ -30,21 +27,10 @@ function req(overrides: Partial<InstallRequest> = {}): InstallRequest {
   };
 }
 
-test("reviewed versions must match the direct npm edge before reify", () => {
-  const reviewed = new Map([["dep@^1", "1.2.0"]]);
-  const target = { edgesOut: new Map([["dep", { to: { version: "1.2.0" } }]]) };
-  const root = { edgesOut: new Map([["app", { to: { target } }]]) };
-  verifyReviewed(target, null, reviewed);
-  verifyReviewed(root, "app", reviewed);
-  expect(() => verifyReviewed(root, null, reviewed)).toThrow("reviewed");
-  reviewed.set("dep@^1", "1.3.0");
-  expect(() => verifyReviewed(root, "app", reviewed)).toThrow("dep@1.3.0");
-});
-
 test("binary adds request the reviewed version without rewriting other specs", async () => {
   const packages = ["@org/pkg@next", "file:../local"];
   const reviewed = new Map([["@org/pkg@next", "1.0.0-beta.1"]]);
-  for (const pm of ["bun", "pnpm", "yarn"]) {
+  for (const pm of ["npm", "bun", "pnpm", "yarn"]) {
     const result = await performInstall(pm, req({ packages, reviewed }));
     expect(result.message).toContain("@org/pkg@1.0.0-beta.1 file:../local");
   }
@@ -52,25 +38,52 @@ test("binary adds request the reviewed version without rewriting other specs", a
   await expect(performInstall("bun", req({ packages, reviewed }))).rejects.toThrow("verify");
 });
 
-describe("splitExactFlag", () => {
-  test("detects --save-exact and -E, splits the rest", () => {
-    expect(splitExactFlag(["--save-exact", "--foo"])).toEqual({ exact: true, ignored: ["--foo"] });
-    expect(splitExactFlag(["-E"])).toEqual({ exact: true, ignored: [] });
-    expect(splitExactFlag([])).toEqual({ exact: false, ignored: [] });
+describe("npm install plans", () => {
+  test("only forwards supported options and separates specs", async () => {
+    const plan = await performInstall(
+      "npm",
+      req({
+        dev: true,
+        registry: "https://registry.example",
+        extraArgs: ["--ignore-scripts", "-E", "--global", "unreviewed"],
+      }),
+    );
+    expect(plan.message).toContain(
+      "install --registry=https://registry.example --save-dev --ignore-scripts -E -- left-pad",
+    );
+    expect(plan.message).not.toContain("--global");
+    expect(plan.message).not.toContain("unreviewed");
   });
-});
-
-describe("npmSaveTypeFor", () => {
-  test("maps each flag to the Arborist saveType", () => {
-    expect(npmSaveTypeFor({ dev: false, peer: false, optional: false })).toBe("prod");
-    expect(npmSaveTypeFor({ dev: true, peer: false, optional: false })).toBe("dev");
-    expect(npmSaveTypeFor({ dev: false, peer: true, optional: false })).toBe("peer");
-    expect(npmSaveTypeFor({ dev: false, peer: false, optional: true })).toBe("optional");
-    expect(npmSaveTypeFor({ dev: false, peer: true, optional: true })).toBe("peerOptional");
+  test("maps optional peers without forwarding npm's prod shorthand", async () => {
+    const plan = await performInstall("npm", req({ peer: true, optional: true }));
+    expect(plan.message).toContain("install --save-peer -- left-pad");
+    expect(plan.message).toContain(
+      "npm pkg set --json peerDependenciesMeta[left-pad].optional=true",
+    );
+    expect(plan.message).toContain("npm install --package-lock-only --ignore-scripts");
+    expect(plan.message).not.toContain("--save-optional");
+    const optional = await performInstall("npm", req({ optional: true }));
+    expect(optional.message).toContain("install --save-optional -- left-pad");
+    await expect(
+      performInstall("npm", req({ packages: ["file:../local"], peer: true, optional: true })),
+    ).rejects.toThrow("named package");
   });
-  test("dev with peer/optional throws", () => {
-    expect(() => npmSaveTypeFor({ dev: true, peer: true, optional: false })).toThrow(InstallError);
-    expect(() => npmSaveTypeFor({ dev: true, peer: false, optional: true })).toThrow(InstallError);
+  test("validates the target workspace for project and named installs", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "nps-ws-plan-"));
+    try {
+      writeFileSync(join(cwd, "package.json"), JSON.stringify({ workspaces: ["app"] }));
+      mkdirSync(join(cwd, "app"));
+      writeFileSync(join(cwd, "app/package.json"), JSON.stringify({ name: "@org/api" }));
+      for (const packages of [[], ["left-pad"]]) {
+        const result = await performInstall("npm", req({ cwd, workspace: "app", packages }));
+        expect(result.message).toContain("install --workspace=@org/api");
+      }
+      await expect(performInstall("npm", req({ cwd, workspace: "missing" }))).rejects.toThrow(
+        "no such workspace",
+      );
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
   });
 });
 
@@ -147,7 +160,7 @@ describe("resolveNpmWorkspace", () => {
 
 describe("engineFor", () => {
   test("labels every manager", () => {
-    expect(engineFor("npm")).toContain("arborist");
+    expect(engineFor("npm")).toContain("npm binary");
     expect(engineFor("yarn")).toContain("binary");
     expect(engineFor("pnpm")).toContain("binary");
     expect(engineFor("bun")).toContain("binary");

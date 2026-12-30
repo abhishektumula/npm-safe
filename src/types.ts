@@ -136,6 +136,7 @@ export interface CliOptions {
 }
 
 export interface InstallRequest {
+  json?: boolean;
   cwd: string;
   /** original user queries, e.g. ["express@5", "@scope/pkg"] */
   packages: string[];
