@@ -19,7 +19,7 @@ manager, intel source or flag are in [docs/extending.md](docs/extending.md).
 | Binary-path smoke | `bun ./index.ts run --dry-run build` |
 
 Develop on Bun; `src/` uses no `Bun.*` APIs, and `bun run build` emits a
-`dist/` bundle that also runs on Node ≥18. Tests never touch the network or
+`dist/` bundle that also runs on Node ≥22. Tests never touch the network or
 your real `~/.npmrc`/cache: stub `globalThis.fetch`, use temp dirs, and set
 `HOME`/`NPS_CACHE_DIR` when a test reads them.
 

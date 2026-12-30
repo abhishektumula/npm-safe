@@ -21,7 +21,7 @@ bun run build        # bun build ./index.ts --outdir ./dist --target node
 ```
 
 - Develop on Bun (`bun ./index.ts …`); `src/` contains no `Bun.*` APIs.
-- `dist/` is gitignored build output that runs on Node ≥18 as well as Bun.
+- `dist/` is gitignored build output that runs on Node ≥22 as well as Bun.
 - Verify both runtimes after touching the entry or engines:
 
 ```bash
@@ -57,6 +57,29 @@ flag; add `--provenance` only on supported CI.
 `bun.lock` is committed, so installs are reproducible for contributors;
 the published tarball needs no lockfile. `dist/` contains only our code
 (`--packages external`); Arborist, semver and tar install as runtime dependencies.
+
+## Check the consumer dependency tree
+
+npm only applies overrides from the root project. A successful audit in this
+repository covers the contributor tree. To check a consumer installation, run
+the following from the project root after building.
+
+```sh
+scratch=$(mktemp -d)
+npm pack --ignore-scripts --pack-destination "$scratch"
+(
+  cd "$scratch" || exit 1
+  npm init -y
+  npm install --ignore-scripts --no-fund ./*.tgz
+  ./node_modules/.bin/nps --version
+  npm audit --omit=dev
+)
+```
+
+On 2026-12-30 the 3.0.0 candidate installed under npm 12.2.3 with 13 moderate
+findings and one high finding. Arborist's dependency tree resolved older glob,
+minimatch and tar releases. Recheck this tree before tagging. The repository's
+overrides do not resolve these findings for npm consumers.
 
 ## Continuous integration
 
