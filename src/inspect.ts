@@ -28,11 +28,6 @@ export interface InspectOptions extends FetchMetaOptions {
   concurrency?: number;
 }
 
-/** True when .npmrc routes this package somewhere other than registry.npmjs.org. */
-function hasCustomRegistry(name: string, cwd?: string): boolean {
-  return registryFor(name, loadNpmrc(cwd ?? process.cwd()), null) !== DEFAULT_REGISTRY;
-}
-
 function finish(
   query: string,
   t0: number,
@@ -71,9 +66,11 @@ export async function inspectOne(query: string, opts?: InspectOptions): Promise<
 
   const { name, version } = splitSpec(query);
   const lookup = name || query;
+  const registry = registryFor(lookup, loadNpmrc(opts?.cwd ?? process.cwd()), opts?.registry);
+  const publicRegistry = registry === DEFAULT_REGISTRY;
   const [metaRes, health] = await Promise.allSettled([
     fetchNpmMeta(lookup, opts, version),
-    opts?.noSnyk
+    opts?.noSnyk || !publicRegistry
       ? Promise.resolve<Health>({ score: null, breakdown: null, skipped: true })
       : fetchHealth(lookup),
   ]);
@@ -93,13 +90,11 @@ export async function inspectOne(query: string, opts?: InspectOptions): Promise<
   const healthVal = health.status === "fulfilled" ? health.value : { score: null, breakdown: null };
   // Advisories need the exact version; start them alongside the crawl.
   const vulnVersion = opts?.versionFor?.(lookup) ?? meta.version;
-  // Downloads and deps.dev only know the public registry.
-  const publicRegistry = !opts?.registry && !hasCustomRegistry(lookup, opts?.cwd);
   const [crawl, vulns, downloads, project, review] = await Promise.all([
     opts?.skipDeps
       ? Promise.resolve({ count: 0, names: [] as string[], truncated: false })
-      : countTransitive(meta.directDeps, opts),
-    fetchVulns(meta.name, vulnVersion),
+      : countTransitive(meta.directDeps, { ...opts, rootRegistry: registry }),
+    publicRegistry ? fetchVulns(meta.name, vulnVersion) : Promise.resolve(null),
     publicRegistry ? fetchWeeklyDownloads(meta.name) : Promise.resolve(null),
     publicRegistry ? fetchProject(meta.name, vulnVersion) : Promise.resolve(null),
     opts?.review ? reviewRelease(lookup, meta.version, { ...opts, ...opts.review }) : null,

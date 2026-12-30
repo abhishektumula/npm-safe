@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { inspectOne } from "../src/inspect.ts";
 import { run } from "../src/cli.ts";
 import { clearIntelCache } from "../src/cache.ts";
 import { clearNpmrcCache } from "../src/npmrc.ts";
@@ -161,3 +162,27 @@ test("deep review is explicit on an ordinary release and required by strict poli
   expect(doc.policy.violations[0].rule).toBe("source-unavailable");
   expect(process.exitCode).toBe(3);
 });
+
+for (const scoped of [true, false]) {
+  test(`private inspection avoids public services via ${scoped ? ".npmrc" : "--registry"}`, async () => {
+    const registry = "https://private.example";
+    if (scoped) writeFileSync(".npmrc", `@private:registry=${registry}\n`);
+    const urls: string[] = [];
+    const pkg = { name: "@private/demo", version: "1.0.0", dependencies: { internal: "1" } };
+    globalThis.fetch = (async (url: string) => {
+      urls.push(String(url));
+      return Response.json({ ...pkg, versions: { "1.0.0": pkg } });
+    }) as typeof fetch;
+    const report = await inspectOne(pkg.name, {
+      cwd,
+      registry: scoped ? undefined : registry,
+      review: { deep: true },
+    });
+    expect(report.meta?.version).toBe(pkg.version);
+    expect(report.health.skipped).toBe(true);
+    expect(report.vulns).toBeNull();
+    expect(report.truncated).toBe(scoped);
+    expect(urls.length).toBeGreaterThan(0);
+    expect(urls.every((url) => new URL(url).origin === registry)).toBe(true);
+  });
+}

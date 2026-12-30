@@ -298,12 +298,15 @@ expired entry (up to 7 days old) is used and labelled
 
 ## Privacy
 
-Inspecting a package sends its name (and, for advisories, its version) to
+Inspecting a public npm package sends its name (and, for advisories, its version) to
 the registry (metadata and, for source comparisons, public npm tarballs), `security.snyk.io` (health), `api.osv.dev`
 (advisories), `api.npmjs.org` (download counts) and `api.deps.dev`
-(Scorecard, provenance, publish date; public npm packages only). Nothing else leaves your machine — no
-telemetry, no accounts. Tokens go only to the registry host and are
-never printed.
+(Scorecard, provenance, publish date; public npm packages only). nps has no telemetry.
+
+For other registries, nps skips public intelligence services and source
+downloads. Dependency counts are marked incomplete when a dependency
+would cross registries. The package manager handles installation separately
+and follows its own network and authentication settings.
 
 ## Troubleshooting
 

@@ -27,6 +27,7 @@ versions follow semver (minor bumps may change CLI output while < 1.0).
   Previously `nps help` looked up a package called "help".
 
 ### Changed
+- Skip public intelligence requests for custom registries and keep dependency crawls within the original registry.
 - Require Node 22 or newer for tar 8 and update the dependency tree. CI now runs the full audit without exceptions.
 - Remove the Arborist runtime dependency and repository-only overrides. npm dry runs show the command without resolving or writing the dependency tree.
 - Keep installer output on stderr for named `--json -y` installs and reject credentials in registry arguments.

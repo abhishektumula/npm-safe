@@ -1,5 +1,7 @@
 import { fetchNpmMeta, type FetchMetaOptions } from "./npm.ts";
 
+import { loadNpmrc, registryFor } from "./npmrc.ts";
+
 const CONCURRENCY = 20;
 const MAX_NODES = 1200;
 /** Worst-case wall clock for one count: stale lookups degrade, never hang. */
@@ -26,8 +28,12 @@ export function clearDepsCache(): void {
   inflight.clear();
 }
 
-async function directOf(name: string, opts?: FetchMetaOptions): Promise<string[]> {
-  const key = `${opts?.registry ?? ""}\n${name}`;
+async function directOf(
+  name: string,
+  registry: string,
+  opts?: FetchMetaOptions,
+): Promise<string[]> {
+  const key = `${registry}\n${name}`;
   const hit = metaCache.get(key);
   if (hit) return hit;
   const pending = inflight.get(key);
@@ -53,6 +59,8 @@ async function directOf(name: string, opts?: FetchMetaOptions): Promise<string[]
 }
 
 export interface CrawlOptions {
+  /** Stay within the registry of the inspected package, without granting it token trust. */
+  rootRegistry?: string;
   /** override the wall-clock budget (tests; production uses MAX_CRAWL_MS) */
   maxMs?: number;
 }
@@ -73,6 +81,7 @@ export async function countTransitive(
   // counter: workers exit only when the queue is empty AND nothing is still
   // resolving (which might yet enqueue more).
   if (queue.length === 0) return { count: 0, names: [], truncated: false };
+  const cfg = loadNpmrc(opts?.cwd ?? process.cwd());
   let active = 0;
   let cursor = 0;
   const workers: Promise<void>[] = [];
@@ -100,10 +109,15 @@ export async function countTransitive(
             await new Promise((r) => setTimeout(r, 0));
             continue;
           }
+          const registry = registryFor(name!, cfg, opts?.registry);
+          if (opts?.rootRegistry && registry !== opts.rootRegistry) {
+            truncated = true;
+            continue;
+          }
           active++;
           let deps: string[];
           try {
-            deps = await directOf(name!, opts);
+            deps = await directOf(name!, registry, opts);
           } finally {
             active--;
           }
