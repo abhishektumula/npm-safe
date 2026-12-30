@@ -14,6 +14,7 @@ versions follow semver (minor bumps may change CLI output while < 1.0).
   Previously `nps help` looked up a package called "help".
 
 ### Changed
+- Require Node 22 or newer for tar 8 and update the dependency tree. CI now runs the full audit without exceptions.
 - `nps scan` no longer lists nps itself (`@hort/nps` or its GitHub Packages
   mirror) when it's installed as a project dependency.
 

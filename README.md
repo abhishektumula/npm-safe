@@ -48,7 +48,7 @@ names), enforces a policy in CI, and still covers existing projects with
 
 ## Install
 
-Try it with no install (Node ≥20.17):
+Try it with no install (Node ≥22):
 
 ```bash
 npx -y @hort/nps check express
@@ -271,7 +271,7 @@ never printed.
 | Odd results after a layout change | `nps cache-clear` |
 | Anything else | `nps doctor`, then re-run with `--verbose` |
 
-**Platforms:** macOS and Linux (Node ≥20.17). Windows is not supported yet.
+**Platforms:** macOS and Linux (Node ≥22). Windows is not supported yet.
 
 ## Contributing
 
