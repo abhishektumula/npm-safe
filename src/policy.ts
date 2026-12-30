@@ -24,6 +24,8 @@ export type Severity = "low" | "moderate" | "high" | "critical";
 const RANK: Record<Severity, number> = { low: 1, moderate: 2, high: 3, critical: 4 };
 
 export interface Policy {
+  requireDeepAnalysis?: boolean;
+  blockReleaseRisk?: "medium" | "high";
   minScore: number | null;
   blockDeprecated: boolean;
   blockVulnerabilities: Severity | null;
@@ -42,7 +44,9 @@ export interface Violation {
     | "vulnerable"
     | "license"
     | "downloads"
-    | "release-age";
+    | "release-age"
+    | "release-risk"
+    | "source-unavailable";
   message: string;
 }
 
@@ -71,6 +75,9 @@ export function parsePolicy(raw: unknown): Policy {
   if (typeof o.minReleaseAgeHours === "number" && o.minReleaseAgeHours >= 0) {
     out.minReleaseAgeHours = o.minReleaseAgeHours;
   }
+  if (o.requireDeepAnalysis === true) out.requireDeepAnalysis = true;
+  if (o.blockReleaseRisk === "medium" || o.blockReleaseRisk === "high")
+    out.blockReleaseRisk = o.blockReleaseRisk;
   if (o.blockDeprecated === true) out.blockDeprecated = true;
   if (typeof o.blockVulnerabilities === "string" && o.blockVulnerabilities in RANK) {
     out.blockVulnerabilities = o.blockVulnerabilities as Severity;
@@ -112,6 +119,8 @@ export function effectivePolicy(cwd: string, minScoreFlag: number | null): Polic
 
 export function isActive(p: Policy): boolean {
   return (
+    p.requireDeepAnalysis === true ||
+    p.blockReleaseRisk !== undefined ||
     p.minScore !== null ||
     p.blockDeprecated ||
     p.blockVulnerabilities !== null ||
@@ -121,12 +130,30 @@ export function isActive(p: Policy): boolean {
   );
 }
 
-/** Pure. Non-registry specs and failed lookups carry no intel, so they are skipped here. */
+/** Only an explicit source requirement blocks a skipped non-registry comparison. */
 export function evaluate(reports: PackageReport[], policy: Policy, now = Date.now()): Violation[] {
   const out: Violation[] = [];
   for (const r of reports) {
+    if (policy.requireDeepAnalysis && r.release?.deep !== "complete") {
+      out.push({
+        query: r.query,
+        rule: "source-unavailable",
+        message: `${r.query}: required source comparison unavailable`,
+      });
+    }
     if (r.isNonRegistry || !r.meta) continue;
     const name = `${r.meta.name}@${r.meta.version}`;
+    if (
+      policy.blockReleaseRisk &&
+      (r.release?.risk === "high" ||
+        (policy.blockReleaseRisk === "medium" && r.release?.risk === "medium"))
+    ) {
+      out.push({
+        query: r.query,
+        rule: "release-risk",
+        message: `${name}: ${r.release.risk} release risk (${r.release.findings[0]})`,
+      });
+    }
     if (policy.minScore !== null) {
       if (r.health.score === null) {
         out.push({

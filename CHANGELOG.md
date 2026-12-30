@@ -6,6 +6,8 @@ versions follow semver (minor bumps may change CLI output while < 1.0).
 ## [Unreleased]
 
 ### Added
+- Check published sources on manifest warnings or `--deep`, with optional `requireDeepAnalysis` enforcement.
+- Compare manifests during named installs and checks, add read-only `nps diff`, JSON schema 2 and optional `blockReleaseRisk` policy.
 - `nps completions install`: sets up `<TAB>` completion for your shell
   (bash, zsh, fish; detected from `$SHELL`, safe to re-run). `nps <TAB>`
   now lists nps's commands (with descriptions in zsh/fish) instead of file
@@ -14,8 +16,8 @@ versions follow semver (minor bumps may change CLI output while < 1.0).
   Previously `nps help` looked up a package called "help".
 
 ### Changed
-- Check reviewed npm versions before writing and pass reviewed versions to Bun, pnpm and Yarn.
 - Require Node 22 or newer for tar 8 and update the dependency tree. CI now runs the full audit without exceptions.
+- Check reviewed npm versions before writing and pass reviewed versions to Bun, pnpm and Yarn.
 - `nps scan` no longer lists nps itself (`@hort/nps` or its GitHub Packages
   mirror) when it's installed as a project dependency.
 

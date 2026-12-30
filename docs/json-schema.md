@@ -1,4 +1,4 @@
-# `--json` output (schemaVersion 1)
+# `--json` output (schemaVersion 2)
 
 `--json` prints exactly one JSON document to stdout and nothing else; human
 status lines go to stderr. It never prompts: without `-y` it reports and
@@ -6,9 +6,9 @@ stops (policy still applies and sets the exit code).
 
 ```jsonc
 {
-  "schemaVersion": 1,            // bumped on any breaking change
+  "schemaVersion": 2,            // bumped on any breaking change
   "nps": "2.0.0",
-  "command": "install",          // "install" | "check" | "scan"
+  "command": "install",          // "install" | "check" | "scan" | "diff"
   "policy": {
     "active": true,              // any policy rule configured
     "minScore": 60,              // null when unset
@@ -22,7 +22,7 @@ stops (policy still applies and sets the exit code).
 ```
 
 `violations[].rule`: `min-score` | `health-unknown` | `deprecated` |
-`vulnerable` | `license` | `downloads` | `release-age`.
+`vulnerable` | `license` | `downloads` | `release-age` | `release-risk` | `source-unavailable`.
 
 `PackageReport` (see `src/types.ts`):
 
@@ -31,6 +31,7 @@ stops (policy still applies and sets the exit code).
 | `query` | what the user typed (`express@5`) |
 | `meta` | registry data (`name`, `version`, `license`, `deprecated`, `installScripts`, …) or `null` when the lookup failed |
 | `metaError` | why `meta` is `null` |
+| `release` | Missing when skipped, null on error. Otherwise `{from, baseline, risk, findings, dependencies, deep?}`. Baseline is locked, installed, previous, explicit or missing. Missing means null from and risk. Risk is none, medium or high. Findings are strings. Dependencies lists added, changed and removed names. Deep is complete or unavailable, absent when skipped. |
 | `health` | `{ score: 0–100 \| null, breakdown, source?, unparsed?, skipped?, stale? }`; `source: "estimate"` = nps's own score (Snyk had none: `unparsed`/`skipped` say why), absent or `"snyk"` = Snyk |
 | `vulns` | `{ count, ids[≤10], worst, stale? }`; `null` = OSV unreachable; absent = not queried |
 | `signals` | `{ deprecated, installScripts[], lookalike, lowDownloads?, freshRelease?, noRepo? }` |

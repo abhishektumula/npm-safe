@@ -116,7 +116,7 @@ describe("run", () => {
       policy: { passed: boolean };
       packages: Array<{ query: string }>;
     };
-    expect(parsed.schemaVersion).toBe(1);
+    expect(parsed.schemaVersion).toBe(2);
     expect(parsed.command).toBe("install");
     expect(parsed.policy.passed).toBe(true);
     expect(parsed.packages[0]?.query).toBe("pkgr1");

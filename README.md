@@ -112,6 +112,7 @@ globally directly.
 | `--pm <name>` | Force manager: `npm` \| `bun` \| `pnpm` \| `yarn` \| `brew`   |
 | `--min-score <n>` | Block (exit 3) when health (Snyk, else nps estimate) is below `n`/100 or unknown |
 | `--dry-run`   | Show intel only, never install                                |
+| `--deep` | Request published source comparison even without manifest warnings |
 | `--json`      | One versioned JSON document; never prompts ([schema](docs/json-schema.md)) |
 | `--verbose`   | Diagnostics on stderr: detection, cache hit/miss, timings, ignored flags |
 | `--no-cache`  | Skip the intel cache for this run                             |
@@ -134,6 +135,7 @@ the npm/yarn engines, use `-w`.
 | Command | What it does |
 | ------- | ------------ |
 | `nps install <pkg…>` (`i`, `add`, bare names) | intel → `[y/N]` → install |
+| `nps diff <pkg>` or `nps diff pkg@1.0.0 pkg@2` | compare releases without installing. Use `-a` for changed dependency names |
 | `nps check <pkg…>` | intel only; same as `--dry-run`. Exits 3 if policy fails |
 | `nps scan [--prod]` | intel for every dependency in `package.json` (version on disk when installed), worst first |
 | `nps doctor` | manager detection, config, cache, registry / Snyk / OSV / deps.dev reachability |
@@ -147,6 +149,45 @@ the npm/yarn engines, use `-w`.
 (`file:`, `git`, `workspace:`), and lists what it skipped. It also leaves
 out nps itself (`@hort/nps`), so adding it as a devDependency for
 `"scan": "nps scan"` scripts doesn't rank the scanner.
+
+## Release comparisons
+
+Named registry installs and checks compare the target with the npm shrinkwrap
+or package-lock entry, then the installed package, then the highest lower
+stable version. Workspace targets and reinstalls use the stable fallback. To choose a baseline
+use `nps diff pkg@1.0.0 pkg@latest`. Use `nps install diff` for the package named diff.
+Diff exits 4 when the baseline or comparison is unavailable.
+
+Release risk is independent of health. New or modified install hooks and
+external dependency sources flag high risk. Publisher or repository changes,
+changed executable mappings, a more than threefold unpacked size increase or
+five added runtime dependencies flag medium risk. Changes cover declared
+runtime and optional dependencies, not the resolved transitive tree.
+Comparisons request registry version history (10 MB limit) and cache successful
+results for 24 hours. Use `--no-cache` for a fresh comparison.
+
+Set `policy.blockReleaseRisk` to `"medium"` or `"high"` to block findings at or
+above that threshold. Unavailable data stays advisory. Project installs without
+names, scan and passthrough commands do not run release comparisons.
+
+### Source comparison
+
+A medium or high manifest finding triggers a source comparison automatically.
+Use `nps diff pkg@1.0.0 pkg@1.1.0 --deep` to check a source-only change.
+This sends two additional unauthenticated requests to the public npm registry
+for standard tarball URLs. Redirects and other registries are refused. Each
+archive must match its registry SHA-512 integrity and package identity.
+nps reads regular files in memory without extraction or execution. Limits per
+archive are 4 MB compressed, 16 MB expanded and 4,000 entries. Unsupported
+formats, missing integrity or size limits make analysis unavailable.
+
+The scanner looks for newly introduced patterns per JS, TS or shebang file
+and new native binary paths. It can miss changes within an existing capability
+and flag comments, file moves or legitimate builds. No flags is not a safety
+guarantee. Set `policy.requireDeepAnalysis` to true to require a completed
+comparison for each named install or check, including skipped specs. Pair it
+with `blockReleaseRisk` to block specific findings. Explicit deep diffs exit 4
+when source is unavailable unless blocked by policy (3).
 
 ## Policy (CI gate)
 
@@ -198,6 +239,7 @@ the reviewed version before writing. Retry with `--no-cache` if resolution chang
 Bun, pnpm and Yarn receive exact version arguments, which can change how they
 save an explicit range or tag. Their own overrides still apply. This check does
 not cover artifact identity, transitive dependencies, Homebrew or non-registry specs.
+
 
 Auto-detected from your directory — lockfiles first
 (`pnpm-lock.yaml` → `yarn.lock` → `package-lock.json` → `bun.lock`),
@@ -258,7 +300,7 @@ expired entry (up to 7 days old) is used and labelled
 ## Privacy
 
 Inspecting a package sends its name (and, for advisories, its version) to
-the registry (metadata), `security.snyk.io` (health), `api.osv.dev`
+the registry (metadata and, for source comparisons, public npm tarballs), `security.snyk.io` (health), `api.osv.dev`
 (advisories), `api.npmjs.org` (download counts) and `api.deps.dev`
 (Scorecard, provenance, publish date; public npm packages only). Nothing else leaves your machine — no
 telemetry, no accounts. Tokens go only to the registry host and are

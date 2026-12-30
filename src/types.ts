@@ -82,6 +82,7 @@ export interface Signals {
 }
 
 export interface PackageReport {
+  release?: import("./release.ts").Release | null;
   query: string;
   meta: NpmMeta | null;
   metaError: string | null;
@@ -131,6 +132,7 @@ export interface CliOptions {
   noColor: boolean;
   /** `--no-snyk`: skip the Snyk health scrape (OSV/registry signals still run) */
   noSnyk: boolean;
+  deep?: boolean;
 }
 
 export interface InstallRequest {

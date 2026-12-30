@@ -323,7 +323,7 @@ describe("cache-clear, completions, alias", () => {
     expect(fish).toContain("-a scan -d 'screen this project\\'s dependencies'");
     expect(fish).toContain("-l pm -x -a 'npm bun pnpm yarn brew'");
     const bash = completionScript("bash");
-    expect(bash).toContain("install check scan doctor");
+    expect(bash).toContain("install diff check scan doctor");
     expect(bash).toContain('--pm) COMPREPLY=( $(compgen -W "npm bun pnpm yarn brew"');
     expect(bash).not.toContain("-o default");
   });

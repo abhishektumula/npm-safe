@@ -32,6 +32,12 @@ export const COMMANDS: CommandInfo[] = [
     ],
   },
   {
+    name: "diff",
+    summary: "compare two releases without installing",
+    usage: ["nps diff <pkg>", "nps diff <pkg>@<exact-version> <pkg>@<target>"],
+    details: ["Use -a to list dependency changes. Exit 4 means comparison unavailable."],
+  },
+  {
     name: "check",
     summary: "inspect only, never installs",
     usage: ["nps check <pkg...> [flags]"],
@@ -132,6 +138,7 @@ export const FLAGS: FlagInfo[] = [
   { long: "--prod", summary: "scan: skip devDependencies" },
   { long: "--verbose", summary: "diagnostics on stderr" },
   { long: "--no-cache", summary: "skip the intel cache" },
+  { long: "--deep", summary: "compare published package source" },
   { long: "--no-snyk", summary: "skip the Snyk health scrape" },
   { long: "--no-color", summary: "plain output" },
   { long: "--version", short: "-v", summary: "print version" },

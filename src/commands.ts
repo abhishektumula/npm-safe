@@ -193,7 +193,12 @@ async function scan(args: string[], opts: CliOptions, cwd: string): Promise<numb
     spinner?.stop();
   }
 
-  const policy = effectivePolicy(cwd, opts.minScore);
+  // scan checks installed versions, not a proposed release transition.
+  const policy = {
+    ...effectivePolicy(cwd, opts.minScore),
+    requireDeepAnalysis: false,
+    blockReleaseRisk: undefined,
+  };
   const violations = evaluate(reports, policy);
   const lookedUp = reports.filter((r) => r.meta !== null);
   const allFailed = lookedUp.length === 0;

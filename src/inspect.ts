@@ -1,6 +1,7 @@
 // Package inspection: registry metadata + health + transitive counts.
 // Pure orchestration over the intel sources — reusable without the CLI
 // (import inspectPackages for programmatic use).
+import { reviewRelease, type ReviewOptions } from "./release.ts";
 import { fetchNpmMeta, fetchPublishedAt, type FetchMetaOptions } from "./npm.ts";
 import { fetchHealth } from "./snyk.ts";
 import { countTransitive } from "./deps.ts";
@@ -18,6 +19,7 @@ import type { Health, PackageReport } from "./types.ts";
 export interface InspectOptions extends FetchMetaOptions {
   /** skip the transitive crawl (project scans: counts aren't the point) */
   skipDeps?: boolean;
+  review?: ReviewOptions;
   /** version to query advisories for, instead of the registry's latest */
   versionFor?: (name: string) => string | undefined;
   /** skip the Snyk scrape (ToS-conservative / offline-friendly) */
@@ -93,19 +95,21 @@ export async function inspectOne(query: string, opts?: InspectOptions): Promise<
   const vulnVersion = opts?.versionFor?.(lookup) ?? meta.version;
   // Downloads and deps.dev only know the public registry.
   const publicRegistry = !opts?.registry && !hasCustomRegistry(lookup, opts?.cwd);
-  const [crawl, vulns, downloads, project] = await Promise.all([
+  const [crawl, vulns, downloads, project, review] = await Promise.all([
     opts?.skipDeps
       ? Promise.resolve({ count: 0, names: [] as string[], truncated: false })
       : countTransitive(meta.directDeps, opts),
     fetchVulns(meta.name, vulnVersion),
     publicRegistry ? fetchWeeklyDownloads(meta.name) : Promise.resolve(null),
     publicRegistry ? fetchProject(meta.name, vulnVersion) : Promise.resolve(null),
+    opts?.review ? reviewRelease(lookup, meta.version, { ...opts, ...opts.review }) : null,
   ]);
   const { count, names, truncated } = crawl;
   // deps.dev lags on brand-new versions and never sees private registries;
   // the registry's own `time` map fills the gap.
   const publishedAt =
-    project?.publishedAt ?? (await fetchPublishedAt(meta.name, vulnVersion, opts));
+    project?.publishedAt ??
+    (review ? review.publishedAt : await fetchPublishedAt(meta.name, vulnVersion, opts));
   // No Snyk score (unreachable, unparsable, disabled): estimate from the free
   // structured sources. The Snyk flags stay so the card can say why.
   let shown: Health = healthVal;
@@ -132,6 +136,7 @@ export async function inspectOne(query: string, opts?: InspectOptions): Promise<
     downloads,
     project,
     publishedAt,
+    ...(opts?.review ? { release: review?.release ?? null } : {}),
     signals: signalsOf(meta, downloads, publishedAt),
     stale: Boolean(meta.stale || healthVal.stale || vulns?.stale || project?.stale),
   });

@@ -203,6 +203,31 @@ function fullCard(r: PackageReport, showAll: boolean): string {
       `  ${paint(c.violet, "usage  ")} ${paint(c.white, `${formatCount(r.downloads)} downloads/week`)}`,
     );
   }
+  const release = r.release;
+  if (release === null || release?.baseline === "missing") {
+    const reason = release ? "no baseline" : "comparison unavailable";
+    L.push(paint(c.yellow, `  release  ${reason}`));
+  } else if (release) {
+    const { added, removed, changed } = release.dependencies;
+    const label = release.risk === "none" ? "no manifest flags" : `${release.risk} risk`;
+    const color = release.risk === "high" ? c.red : release.risk === "medium" ? c.orange : c.white;
+    const range = `${t(release.from!)} → ${t(m.version)}`;
+    L.push(paint(color, `  release  ${range} (${release.baseline}) · ${label}`));
+    for (const finding of release.findings.slice(0, showAll ? undefined : 8)) {
+      L.push(paint(color, `           ⚠ ${t(finding)}`));
+    }
+    if (release.deep === "unavailable")
+      L.push(paint(c.yellow, "           source comparison unavailable"));
+    if (release.deep === "complete") L.push("           source comparison complete");
+    if (added.length || removed.length || changed.length) {
+      L.push(`  changes  +${added.length} −${removed.length} ~${changed.length} dependencies`);
+      if (showAll) {
+        for (const n of added) L.push(`           + ${t(n)}`);
+        for (const n of removed) L.push(`           − ${t(n)}`);
+        for (const n of changed) L.push(`           ~ ${t(n)}`);
+      }
+    }
+  }
   const proj = projectText(r);
   if (proj) L.push(`  ${paint(c.violet, "trust  ")} ${proj}`);
   const adv = advisoryText(r);
@@ -232,6 +257,11 @@ function fullCard(r: PackageReport, showAll: boolean): string {
 function compactFlags(r: PackageReport): string {
   const bits: string[] = [];
   if (r.vulns && r.vulns.count > 0) bits.push(paint(c.red, `${r.vulns.count} vuln`));
+  if (r.release === null || r.release?.risk === null)
+    bits.push(paint(c.yellow, "diff unavailable"));
+  if (r.release?.deep === "unavailable") bits.push(paint(c.yellow, "source unavailable"));
+  if (r.release?.risk === "high") bits.push(paint(c.red, "high release risk"));
+  if (r.release?.risk === "medium") bits.push(paint(c.orange, "medium release risk"));
   if (r.signals?.deprecated) bits.push(paint(c.orange, "deprecated"));
   if (r.signals?.freshRelease) bits.push(paint(c.orange, "fresh"));
   if (r.signals && r.signals.installScripts.length > 0)

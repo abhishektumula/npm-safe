@@ -5,12 +5,12 @@ import type { Policy, Violation } from "./policy.ts";
 import { isActive } from "./policy.ts";
 import type { PackageReport } from "./types.ts";
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 export interface JsonReport {
   schemaVersion: number;
   nps: string;
-  command: "install" | "check" | "scan";
+  command: "install" | "check" | "scan" | "diff";
   policy: {
     active: boolean;
     minScore: number | null;

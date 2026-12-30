@@ -3,6 +3,7 @@ import { gunzipSync } from "node:zlib";
 import { boundedBody } from "./body.ts";
 import { fetchWithRetry } from "./fetch.ts";
 import { DEFAULT_REGISTRY } from "./npmrc.ts";
+import type { Release } from "./release.ts";
 
 interface Artifact {
   name: string;
@@ -82,7 +83,7 @@ export async function compareSources(
   registry: string,
   before: Artifact,
   after: Artifact,
-): Promise<{ risk: "high" | "medium" | "none"; findings: string[] } | null> {
+): Promise<Pick<Release, "risk" | "findings"> | null> {
   if (registry !== DEFAULT_REGISTRY) return null;
   try {
     const previous = await capabilities(before);

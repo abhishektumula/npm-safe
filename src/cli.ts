@@ -1,4 +1,6 @@
 import { c, paint, setColorEnabled } from "./colors.ts";
+import semver from "semver";
+import { isRegistrySpec, isValidPkgName, splitSpec } from "./spec.ts";
 import { VERSION } from "./version.ts";
 import { EXIT } from "./exit.ts";
 import { setVerbose, vlog } from "./log.ts";
@@ -6,7 +8,7 @@ import { runTool, TOOL_CMDS } from "./commands.ts";
 import { closest } from "./signals.ts";
 import { commandHelp, findCommand } from "./help.ts";
 import { effectivePolicy, evaluate, parseMinScore, snykEnabled } from "./policy.ts";
-import { buildJsonReport } from "./report.ts";
+import { buildJsonReport, SCHEMA_VERSION } from "./report.ts";
 import { inspectPackages } from "./inspect.ts";
 import { confirm } from "./prompt.ts";
 import { detectPm, PmError } from "./pm.ts";
@@ -163,6 +165,9 @@ export function parseArgs(argv: string[]): Parsed {
     } else if (a === "--no-cache") {
       opts.noCache = true;
       kept.push(a);
+    } else if (a === "--deep") {
+      opts.deep = true;
+      kept.push(a);
     } else if (a === "--no-snyk") {
       opts.noSnyk = true;
       kept.push(a);
@@ -232,17 +237,17 @@ export function parseArgs(argv: string[]): Parsed {
     };
   }
   // `nps check <pkg…>` = inspect only: the install flow with --dry-run forced.
-  const isCheck = first === "check";
+  const isCheck = first === "check" || first === "diff";
   if (isCheck) opts.dryRun = true;
   // install verb explicit (nps install/i/add …) or bare packages (nps express …)
   const packages =
-    first !== undefined && (INSTALL_VERBS.has(first) || first === "check")
+    first !== undefined && (INSTALL_VERBS.has(first) || isCheck)
       ? positionals.slice(1)
       : positionals;
   opts.packages = packages;
   return {
     cmd: "install",
-    subcommand: isCheck ? "check" : "install",
+    subcommand: isCheck ? first : "install",
     passthroughArgs: [],
     opts,
     help,
@@ -270,7 +275,7 @@ export function registrySuffix(o: { registry: string | null }): string {
 
 /** Command names (and aliases) `nps help <x>` can suggest. */
 function commandHelpWords(): string[] {
-  return [...INSTALL_VERBS, "check", ...TOOL_CMDS, ...PASSTHROUGH_CMDS, "help"].filter(
+  return [...INSTALL_VERBS, "check", "diff", ...TOOL_CMDS, ...PASSTHROUGH_CMDS, "help"].filter(
     (w) => findCommand(w) !== undefined,
   );
 }
@@ -285,6 +290,7 @@ export function helpText(): string {
     nps install                       install project deps (no intel screen)
     nps i express lodash -a           inspect two packages, full detail
     nps check express                 inspect only, never installs (= --dry-run)
+    nps diff pkg@1.0.0 pkg@1.1.0      compare releases without installing
     nps scan [--prod]                 screen this project's declared dependencies
     nps doctor                        check manager detection, registry, snyk, osv, cache
     nps cache-clear                   delete nps's intel cache
@@ -311,9 +317,10 @@ export function helpText(): string {
     --pm <name>      force package manager: npm | bun | pnpm | yarn | brew
     --min-score <n>  block (exit 3) when snyk health is below n/100 or unknown
     --dry-run        show intel only, never install
-    --json           machine-readable report (schemaVersion 1); never prompts
+    --json           machine-readable report (schemaVersion ${SCHEMA_VERSION}); never prompts
     --verbose        diagnostics on stderr: detection, cache, timings, ignored flags
     --no-cache       skip the intel cache for this run
+    --deep           compare published source on named installs, checks and diffs
     --no-snyk        skip the Snyk health scrape (config: "sources": { "snyk": false })
     --no-color       plain output (NO_COLOR is honored; pipes are plain automatically)
     -v, --version    print version
@@ -345,6 +352,8 @@ export function helpText(): string {
       { "packageManagers": { "<name>": { "enabled": false } },
         "policy": { "minScore": 60, "blockDeprecated": true,
                     "blockVulnerabilities": "high",
+                    "blockReleaseRisk": "high",
+                    "requireDeepAnalysis": false,
                     "allowedLicenses": ["MIT", "ISC"] } }
     Policy violations exit 3 and -y does not bypass them.
 `;
@@ -382,7 +391,7 @@ export function warnOnLowHealth(
 
 /** Command words a mistyped package name might actually have meant. */
 function commandWords(): string[] {
-  return [...INSTALL_VERBS, ...PASSTHROUGH_CMDS, ...TOOL_CMDS, "check"].filter(
+  return [...INSTALL_VERBS, ...PASSTHROUGH_CMDS, ...TOOL_CMDS, "check", "diff"].filter(
     (w) => w.length >= 4,
   );
 }
@@ -435,6 +444,30 @@ export async function run(argv: string[]): Promise<void> {
   if (cmd === "tool") {
     process.exitCode = await runTool(subcommand, passthroughArgs, opts);
     return;
+  }
+
+  let from: string | undefined;
+  if (subcommand === "diff") {
+    const [a, b] = opts.packages;
+    const source = splitSpec(a ?? "");
+    const target = splitSpec(b ?? a ?? "");
+    if (
+      !a ||
+      b === "" ||
+      opts.packages.length > 2 ||
+      !isRegistrySpec(a) ||
+      !isValidPkgName(source.name) ||
+      (b !== undefined &&
+        (!isRegistrySpec(b) || !semver.valid(source.version) || source.name !== target.name))
+    ) {
+      console.error("Usage: nps diff <pkg> or nps diff <pkg>@<exact-version> <pkg>@<target>");
+      process.exitCode = EXIT.ERROR;
+      return;
+    }
+    if (b !== undefined) {
+      from = semver.valid(source.version)!;
+      opts.packages = [b];
+    }
   }
 
   let pm: string;
@@ -572,37 +605,34 @@ export async function run(argv: string[]): Promise<void> {
   // Animated dots while registry + snyk + dep crawl run — the old static
   // line felt frozen on slow networks. --json stays silent (machine-readable).
   const noSnyk = opts.noSnyk || !snykEnabled(process.cwd());
+  const policy = effectivePolicy(process.cwd(), opts.minScore);
+  const inspection = {
+    cwd: process.cwd(),
+    registry: opts.registry,
+    noSnyk,
+    review: {
+      npmLock: pm === "npm",
+      workspace: opts.workspace,
+      from,
+      deep: opts.deep || policy.requireDeepAnalysis,
+    },
+    concurrency: 4,
+  };
+  const spinnerIntel = opts.json
+    ? null
+    : startSpinner(`fetching intel for ${opts.packages.join(", ")}`);
   let reports: PackageReport[];
-  if (opts.json) {
-    reports = await inspectPackages(opts.packages, {
-      cwd: process.cwd(),
-      registry: opts.registry,
-      noSnyk,
-    });
-  } else {
-    const spinner = startSpinner(`fetching intel for ${opts.packages.join(", ")}`);
-    try {
-      reports = await inspectPackages(opts.packages, {
-        cwd: process.cwd(),
-        registry: opts.registry,
-        noSnyk,
-      });
-    } finally {
-      spinner.stop();
-    }
+  try {
+    reports = await inspectPackages(opts.packages, inspection);
+  } finally {
+    spinnerIntel?.stop();
   }
 
-  const policy = effectivePolicy(process.cwd(), opts.minScore);
   const violations = evaluate(reports, policy);
 
   if (opts.json) {
-    console.log(
-      JSON.stringify(
-        buildJsonReport(subcommand === "check" ? "check" : "install", reports, policy, violations),
-        null,
-        2,
-      ),
-    );
+    const command = subcommand === "diff" || subcommand === "check" ? subcommand : "install";
+    console.log(JSON.stringify(buildJsonReport(command, reports, policy, violations), null, 2));
   } else {
     console.log(render(reports, opts.showAll));
   }
@@ -658,6 +688,13 @@ export async function run(argv: string[]): Promise<void> {
       paint(c.dim, "  Loosen --min-score / nps.config.json policy to proceed. Nothing installed."),
     );
     process.exitCode = EXIT.BLOCKED;
+    return;
+  }
+
+  if (subcommand === "diff") {
+    const release = reports[0]?.release;
+    if (!release?.from || (opts.deep && release.deep !== "complete"))
+      process.exitCode = EXIT.UNAVAILABLE;
     return;
   }
 
