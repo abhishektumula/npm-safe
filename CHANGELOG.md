@@ -5,6 +5,16 @@ versions follow semver (minor bumps may change CLI output while < 1.0).
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-30
+
+### Upgrade notes
+
+- Use Node 22 or newer. Node 20 users can stay on nps 2.3.0.
+- Update JSON consumers for schema 2, including the new `diff` command and release findings.
+- Use `nps install diff` to install the package named `diff`.
+- Bun, pnpm and Yarn receive exact reviewed versions and may save different ranges.
+  npm stops before writing if the selected version differs from the review.
+
 ### Added
 - Check published sources on manifest warnings or `--deep`, with optional `requireDeepAnalysis` enforcement.
 - Compare manifests during named installs and checks, add read-only `nps diff`, JSON schema 2 and optional `blockReleaseRisk` policy.
