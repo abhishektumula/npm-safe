@@ -26,6 +26,10 @@ declare module "@npmcli/arborist" {
   }
 
   export interface IdealTree {
+    edgesOut: Map<
+      string,
+      { to?: { version?: string; target?: IdealTree; isLink?: boolean } | null }
+    >;
     inventory: Map<string, unknown>;
   }
 

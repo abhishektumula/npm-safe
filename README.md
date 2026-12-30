@@ -193,6 +193,12 @@ Passthrough commands return the package manager's own exit code.
 
 ## Package managers
 
+For named registry installs, nps checks npm’s resolved direct dependency against
+the reviewed version before writing. Retry with `--no-cache` if resolution changed.
+Bun, pnpm and Yarn receive exact version arguments, which can change how they
+save an explicit range or tag. Their own overrides still apply. This check does
+not cover artifact identity, transitive dependencies, Homebrew or non-registry specs.
+
 Auto-detected from your directory — lockfiles first
 (`pnpm-lock.yaml` → `yarn.lock` → `package-lock.json` → `bun.lock`),
 then the `packageManager` field, defaulting to `npm`. Override with `--pm`.

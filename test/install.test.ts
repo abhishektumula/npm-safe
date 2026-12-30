@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  verifyReviewed,
   binarySaveFlags,
   engineFor,
   InstallError,
@@ -28,6 +29,28 @@ function req(overrides: Partial<InstallRequest> = {}): InstallRequest {
     ...overrides,
   };
 }
+
+test("reviewed versions must match the direct npm edge before reify", () => {
+  const reviewed = new Map([["dep@^1", "1.2.0"]]);
+  const target = { edgesOut: new Map([["dep", { to: { version: "1.2.0" } }]]) };
+  const root = { edgesOut: new Map([["app", { to: { target } }]]) };
+  verifyReviewed(target, null, reviewed);
+  verifyReviewed(root, "app", reviewed);
+  expect(() => verifyReviewed(root, null, reviewed)).toThrow("reviewed");
+  reviewed.set("dep@^1", "1.3.0");
+  expect(() => verifyReviewed(root, "app", reviewed)).toThrow("dep@1.3.0");
+});
+
+test("binary adds request the reviewed version without rewriting other specs", async () => {
+  const packages = ["@org/pkg@next", "file:../local"];
+  const reviewed = new Map([["@org/pkg@next", "1.0.0-beta.1"]]);
+  for (const pm of ["bun", "pnpm", "yarn"]) {
+    const result = await performInstall(pm, req({ packages, reviewed }));
+    expect(result.message).toContain("@org/pkg@1.0.0-beta.1 file:../local");
+  }
+  reviewed.set("@org/pkg@next", "file:../other");
+  await expect(performInstall("bun", req({ packages, reviewed }))).rejects.toThrow("verify");
+});
 
 describe("splitExactFlag", () => {
   test("detects --save-exact and -E, splits the rest", () => {

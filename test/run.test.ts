@@ -101,7 +101,7 @@ describe("run", () => {
     stubRegistry();
     await run(["add", "pkgr1", "--dry-run", "--pm", "bun"]);
     const out = output();
-    expect(out).toContain("pkgr1");
+    expect(out).toContain("bun add pkgr1@1.0.0");
     expect(out).toContain("dry-run");
     expect(process.exitCode).toBe(0);
   });

@@ -137,6 +137,7 @@ export interface InstallRequest {
   cwd: string;
   /** original user queries, e.g. ["express@5", "@scope/pkg"] */
   packages: string[];
+  reviewed?: Map<string, string>;
   dev: boolean;
   peer: boolean;
   optional: boolean;

@@ -10,6 +10,8 @@
 //
 // Nothing outside this file spawns a package manager.
 
+import semver from "semver";
+import { splitSpec, isValidPkgName } from "./spec.ts";
 import { spawn } from "node:child_process";
 import { readFileSync, readdirSync, type Dirent } from "node:fs";
 import { join } from "node:path";
@@ -165,6 +167,24 @@ export async function performInstall(pm: string, req: InstallRequest): Promise<I
   if (req.packages.length === 0) {
     return performProjectInstall(pm, req);
   }
+  if (pm !== "brew" && req.reviewed?.size) {
+    const packages = req.packages.map((query) => {
+      const version = req.reviewed?.get(query);
+      if (version === undefined) return query;
+      const { name } = splitSpec(query);
+      if (
+        !isValidPkgName(name) ||
+        typeof version !== "string" ||
+        !semver.valid(version) ||
+        !/^\d/.test(version) ||
+        /\s/.test(version)
+      ) {
+        throw new InstallError("Cannot verify the inspected package version");
+      }
+      return pm === "npm" ? query : `${name}@${version}`;
+    });
+    req = { ...req, packages };
+  }
   switch (pm) {
     case "npm":
       return installWithNpm(req);
@@ -288,11 +308,34 @@ async function projectInstallWithBinary(pm: string, req: InstallRequest): Promis
 
 // --- npm: @npmcli/arborist -----------------------------------------------
 
+interface TreeNode {
+  edgesOut: Map<string, { to?: { version?: string; target?: TreeNode; isLink?: boolean } | null }>;
+}
+
+// Preserve npm's range-saving semantics while checking the actual direct edge,
+// including hoisted dependencies of a workspace, before reify writes anything.
+export function verifyReviewed(
+  root: TreeNode | undefined,
+  workspace: string | null,
+  reviewed: Map<string, string>,
+): void {
+  const owner = workspace ? root?.edgesOut.get(workspace)?.to?.target : root;
+  for (const [query, version] of reviewed) {
+    const { name } = splitSpec(query);
+    const node = owner?.edgesOut.get(name)?.to;
+    if (node?.isLink || node?.version !== version) {
+      throw new InstallError(
+        `npm did not resolve the reviewed ${name}@${version}. Retry with --no-cache.`,
+      );
+    }
+  }
+}
+
 async function installWithNpm(req: InstallRequest): Promise<InstallResult> {
   let Arborist: new (
     opts?: Record<string, unknown>,
   ) => {
-    idealTree?: { inventory: Map<string, unknown> };
+    idealTree?: TreeNode & { inventory: Map<string, unknown> };
     buildIdealTree(opts?: Record<string, unknown>): Promise<unknown>;
     reify(opts?: Record<string, unknown>): Promise<unknown>;
   };
@@ -327,6 +370,7 @@ async function installWithNpm(req: InstallRequest): Promise<InstallResult> {
     throw new InstallError(`npm resolve failed: ${errMsg(err)}`);
   }
 
+  if (req.reviewed) verifyReviewed(arb.idealTree, ws, req.reviewed);
   const resolved = arb.idealTree?.inventory.size;
   if (req.dryRun) {
     return {

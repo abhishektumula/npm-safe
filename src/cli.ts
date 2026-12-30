@@ -665,6 +665,7 @@ export async function run(argv: string[]): Promise<void> {
   const req = {
     cwd: process.cwd(),
     packages: installable,
+    reviewed: new Map(reports.flatMap((r) => (r.meta ? [[r.query, r.meta.version] as const] : []))),
     dev: opts.dev,
     peer: opts.peer,
     optional: opts.optional,
