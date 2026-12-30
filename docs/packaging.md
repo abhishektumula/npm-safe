@@ -65,16 +65,11 @@ repository covers the contributor tree. To check a consumer installation, run
 the following from the project root after building.
 
 ```sh
-scratch=$(mktemp -d)
-npm pack --ignore-scripts --pack-destination "$scratch"
-(
-  cd "$scratch" || exit 1
-  npm init -y
-  npm install --ignore-scripts --no-fund ./*.tgz
-  ./node_modules/.bin/nps --version
-  npm audit --omit=dev
-)
+bash scripts/verify-consumer.sh
 ```
+
+CI and the release workflow install the tarball in a temporary project,
+audit production dependencies and exercise the installed CLI against a local fixture.
 
 nps delegates installs to the selected manager on PATH. This avoids shipping
 a second copy of npm’s dependency resolver and its transitive dependencies.

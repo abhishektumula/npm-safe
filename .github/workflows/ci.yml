@@ -38,9 +38,6 @@ jobs:
         os: [ubuntu-24.04, macos-latest]
         node: [22, 24]
     steps:
-      # Checkout supplies package.json ("type": "module") and the runtime
-      # dependencies are installed, exactly like the published package layout
-      # (dist/ holds only our code; dependencies stay external).
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
@@ -49,9 +46,5 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
-      - run: npm install --omit=dev --ignore-scripts --no-audit --no-fund --no-package-lock
-      # Offline smoke: no network.
-      - run: node dist/index.js --version
-      - run: node dist/index.js --help
-      - run: node dist/index.js completions bash
-      - run: node dist/index.js alias
+      - run: chmod +x dist/index.js
+      - run: bash scripts/verify-consumer.sh

@@ -53,6 +53,7 @@ jobs:
       - run: bun test --coverage
       - run: bun run build
       - run: chmod +x dist/index.js
+      - run: bash scripts/verify-consumer.sh
 
       - name: publish to npmjs (skip if already published)
         env:
